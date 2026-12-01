@@ -22,11 +22,17 @@
     if (t && Date.now() - t < 30 * 60 * 1000) return false;
     durFetched.set(channelId, Date.now());
     const list = await YTAPI.channelVideos(channelId);
-    for (const v of list) durations[v.vid] = v.seconds;
+    for (const v of list) durations[v.vid] = v.upcoming ? 'upcoming' : v.seconds;
     saveDurations();
     return true;
   }
   const fmtDuration = s => { s = Math.round(s); const hh = Math.floor(s / 3600), mm = Math.floor(s % 3600 / 60), ss = s % 60; return (hh ? hh + ':' + String(mm).padStart(2, '0') : mm) + ':' + String(ss).padStart(2, '0'); };
+  // Insignia de duración de una tarjeta: hh:mm:ss, «Próximamente» si es un estreno/directo aún sin empezar, o null si no se sabe (todavía)
+  const durBadge = vid => {
+    const d = durations[vid];
+    if (d === 'upcoming') return h('span', { class: 'pg-dur pg-dur-soon' }, T('Próximamente'));
+    return vid in durations ? h('span', { class: 'pg-dur' }, fmtDuration(d)) : null;
+  };
 
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -54,9 +60,22 @@
     const v = PG.themeVars(state.settings, dark);
     let st = document.getElementById('pg-theme-style');
     if (!st) { st = document.createElement('style'); st.id = 'pg-theme-style'; (document.head || document.documentElement).append(st); }
-    st.textContent = `html:root{--pg-bg:${v.bg};--pg-panel:${v.panel};--pg-panel2:${v.panel2};--pg-line:${v.line};--pg-txt:${v.txt};--pg-mut:${v.mut};--pg-acc:${v.acc};--pg-acc2:${v.acc2};--pg-grad:${v.grad};--pg-acc-soft:${v.accSoft};--pg-shadow:${v.shadow}}` +
-      (dark ? '#pg-overlay,#pg-menu,#pg-launch-menu,#pg-vmenu,#pg-feedbar,.pg-fab-btn{color-scheme:dark}' : '');
+    st.textContent = `html:root{--pg-bg:${v.bg};--pg-panel:${v.panel};--pg-panel2:${v.panel2};--pg-line:${v.line};--pg-txt:${v.txt};--pg-mut:${v.mut};--pg-acc:${v.acc};--pg-acc2:${v.acc2};--pg-grad:${v.grad};--pg-acc-soft:${v.accSoft};--pg-shadow:${v.shadow};--pg-fg:${v.fg}}` +
+      (dark ? '#pg-overlay,#pg-menu,#pg-launch-menu,#pg-vmenu,#pg-feedbar,.pg-fab-btn{color-scheme:dark}' : '') +
+      (state.settings.playerBarColor ? playerBarCSS(v) : '');
   }
+  // Recolorea (opcional, ajuste «playerBarColor») la barra de progreso del reproductor nativo de YouTube
+  // con los colores de YTBox. Se limita a #movie_player para no afectar a otros usos de esas clases en la página
+  // (p.ej. el botón de suscripción también usa .ytp-swatch-background-color en algunas vistas).
+  // La barra (la parte ya reproducida) lleva el degradado completo; la bola/tirador se queda SIEMPRE en el
+  // color 1 liso (sin degradado): también lleva la clase .ytp-swatch-background-color, así que hay que
+  // reforzar su color después para que no herede el degradado de la regla de arriba.
+  function playerBarCSS(v) {
+    return `#movie_player .ytp-play-progress{background-color:${v.acc} !important;background-image:${v.grad} !important}` +
+      `#movie_player .ytp-scrubber-button,#movie_player .ytp-scrubber-container .ytp-swatch-background-color{background-color:${v.acc} !important;background-image:none !important}`;
+  }
+  // Clase del numerito de «vídeos nuevos» según el ajuste «Aviso de nuevos vídeos» (Colorido, por defecto, o Discreto)
+  function newBadgeClass() { return 'pg-guide-new' + (state.settings.newVideosBadgeStyle === 'discrete' ? ' pg-discrete' : ''); }
   // YouTube cambia el atributo «dark» al cambiar de tema: en modo automático lo seguimos
   new MutationObserver(() => applyTheme()).observe(document.documentElement, { attributes: true, attributeFilter: ['dark'] });
 
@@ -75,6 +94,37 @@
   function guideSections() {
     const s = $('ytd-guide-renderer#guide-renderer #sections') || $('ytd-guide-renderer #sections');
     return s && s.getBoundingClientRect().width > 0 && $('tp-yt-app-drawer#guide[opened]') ? s : null;
+  }
+
+  // Busca, entre las secciones nativas de la barra lateral de YouTube, la primera que contenga
+  // un enlace cuyo href cumpla «test». Usamos el href (p. ej. «/feed/you», «/premium»,
+  // «/feed/storefront...») en vez del texto visible porque el texto cambia según el idioma de
+  // YouTube del usuario, mientras que estos href son fijos.
+  function findGuideSection(sections, test) {
+    for (const sec of sections.children) {
+      if (sec.id === 'pg-guide') continue;
+      const links = sec.querySelectorAll ? sec.querySelectorAll('a#endpoint') : [];
+      for (const a of links) if (test(a.getAttribute('href') || '')) return sec;
+    }
+    return null;
+  }
+
+  // Coloca (o recoloca) el cuadro de YTBox dentro de la barra lateral nativa según el ajuste
+  // «Posición de YTBox en la barra lateral» (settings.sidebarPosition: 'subs' por defecto, 'you',
+  // 'more', 'explore'). Si no se encuentra la sección objetivo (estructura distinta de YouTube,
+  // sesión no iniciada, etc.) cae siempre a la posición por defecto: justo debajo de Inicio/Shorts.
+  const GUIDE_POSITION_TESTS = {
+    you: href => href === '/feed/you',
+    more: href => href === '/premium',
+    explore: href => href.startsWith('/feed/storefront'),
+  };
+  function placeGuideBox(sections, box) {
+    if (box.parentElement === sections) box.remove();
+    const test = GUIDE_POSITION_TESTS[state.settings.sidebarPosition];
+    const target = test && findGuideSection(sections, test);
+    if (target) { target.before(box); return; }
+    const first = sections.firstElementChild;
+    first ? first.after(box) : sections.prepend(box);
   }
 
   function renderGuide(force) {
@@ -110,9 +160,13 @@
     return list.filter(x => x.g.pinned).concat(list.filter(x => !x.g.pinned)).map(x => x.g);
   }
 
+  // Grupos desplegados en el panel lateral (Ajustes → Opciones de portada → Mostrar canales del grupo
+  // en el panel de portada). No se guarda: cada recarga de YouTube empieza con todo plegado.
+  const expandedSidebarGroups = new Set();
   function groupRows(container, size, withMenu) {
     // Opción «Mostrar solo los grupos con vídeos nuevos» (solo en el panel lateral)
     const onlyNew = withMenu && state.settings.onlyNewGroups;
+    const showChans = withMenu && state.settings.showGroupChannelsInSidebar;
     let shown = 0;
     for (const g of sortedGroups()) {
       const n = g.muted ? 0 : (newCounts[g.id] || 0);
@@ -120,22 +174,63 @@
       shown++;
       const more = withMenu ? h('button', { class: 'pg-gmenu-btn', title: T('Opciones del grupo'), 'aria-label': T('Opciones de ') + g.name,
         onclick: e => { e.preventDefault(); e.stopPropagation(); openGroupItemMenu(e.currentTarget, g); } }, '⋮') : null;
+      const open = showChans && expandedSidebarGroups.has(g.id);
+      const expandBtn = showChans ? h('button', { class: 'pg-gexpand-btn' + (open ? ' open' : ''), title: open ? T('Ocultar canales') : T('Mostrar canales'), 'aria-label': open ? T('Ocultar canales') : T('Mostrar canales'),
+        onclick: e => {
+          e.preventDefault(); e.stopPropagation();
+          if (open) expandedSidebarGroups.delete(g.id); else expandedSidebarGroups.add(g.id);
+          renderGuide(true);
+        } }, '▾') : null;
+      // Los 2 botoncitos (⋮ y ▾, cuando los hay) van juntos, en ese orden (los 3 puntos
+      // primero), dentro de su propio contenedor con un hueco pequeño entre ellos (no el
+      // gap normal de la fila, mucho más ancho), así quedan agrupados a la derecha.
+      const btnGroup = (more || expandBtn) ? h('span', { class: 'pg-gbtns' }, more, expandBtn) : null;
       const preview = withMenu && state.settings.previewNewInMenu && n > 0;
-      const row = h('a', { class: 'pg-guide-item' + (g.muted ? ' pg-muted' : '') + (withMenu ? ' pg-has-menu' : ''), href: '#',
+      const row = h('a', { class: 'pg-guide-item' + (g.muted ? ' pg-muted' : '') + (withMenu ? ' pg-has-menu' : '') + (showChans ? ' pg-has-expand' : ''), href: '#',
         ...(preview ? {} : { title: (g.pinned ? '📌 ' : '') + g.name + (g.muted ? T(' · silenciado') : n ? TN(n, ' · {0} vídeo nuevo', ' · {0} vídeos nuevos') : '') }),
-        onclick: e => { e.preventDefault(); $('#pg-launch-menu')?.remove(); openGroup(g.id); } },
+        onclick: e => { e.preventDefault(); $('#pg-launch-menu')?.remove(); closePreview(); openGroup(g.id); } },
         PG.iconEl(g, size), h('span', { class: 'pg-guide-name' + (n ? ' pg-has-new' : '') }, g.name),
         g.pinned ? h('span', { class: 'pg-gflag', title: T('Fijado arriba') }, PG.svgEl('chincheta', 14, 'currentColor')) : null,
         g.muted ? h('span', { class: 'pg-gflag', title: T('Silenciado: no muestra novedades') }, PG.svgEl('silencio', 14, 'currentColor')) : null,
-        n ? h('span', { class: 'pg-guide-new' }, n > 99 ? '99+' : String(n)) : null,
-        more);
+        n ? h('span', { class: newBadgeClass() }, n > 99 ? '99+' : String(n)) : null,
+        btnGroup);
       container.append(row);
       if (preview) {
         row.addEventListener('mouseenter', () => schedulePreview(row, g));
         row.addEventListener('mouseleave', () => schedulePreview(null));
       }
+      if (showChans && open) container.append(sidebarChannelList(g));
     }
     if (onlyNew && !shown && state.groups.length) container.append(h('div', { class: 'pg-guide-empty' }, T('No hay grupos con vídeos nuevos.')))
+  }
+
+  // Listado de canales de un grupo, desplegado debajo de su fila en el panel lateral
+  function sidebarChannelList(g) {
+    const box = h('div', { class: 'pg-guide-channels' });
+    // nº de vídeos nuevos por canal (ver computeCounts): los canales con novedades van
+    // arriba (más nuevos primero), el resto por nombre, como pidió el usuario.
+    const perChan = channelNewCounts[g.id] || {};
+    const chans = g.channels.map(k => ({ k, c: state.channels[k] })).filter(x => x.c);
+    if (!chans.length) { box.append(h('div', { class: 'pg-guide-ch-empty' }, T('Este grupo no tiene canales.'))); return box; }
+    chans.sort((a, b) => {
+      const na = perChan[a.k] || 0, nb = perChan[b.k] || 0;
+      if (!!na !== !!nb) return na ? -1 : 1;
+      if (na !== nb) return nb - na;
+      return a.c.name.localeCompare(b.c.name);
+    });
+    for (const { k, c } of chans) {
+      const n = perChan[k] || 0;
+      const url = 'https://www.youtube.com/' + (c.handle ? c.handle : 'channel/' + (c.id || ''));
+      box.append(h('a', { class: 'pg-guide-ch', href: url, title: c.name,
+        onclick: e => {
+          if (e.ctrlKey || e.metaKey || e.button === 1) return; // nueva pestaña: que siga el navegador
+          e.preventDefault(); $('#pg-launch-menu')?.remove(); closePreview(); location.href = url;
+        } },
+        c.avatar ? h('img', { src: c.avatar, referrerpolicy: 'no-referrer', alt: '' }) : h('span', { class: 'pg-guide-ch-av' }),
+        h('span', { class: 'pg-guide-ch-name' }, c.name),
+        n ? h('span', { class: 'pg-guide-ch-new' }, n > 99 ? '99+' : String(n)) : null));
+    }
+    return box;
   }
 
   // ---------- Previsualizar los vídeos nuevos de un grupo al pasar el ratón (opción de Ajustes) ----------
@@ -145,7 +240,7 @@
     if (!row) { previewT = setTimeout(() => { if (!$('#pg-gpreview:hover')) closePreview(); }, 250); return; }
     previewT = setTimeout(() => showPreview(row, g), 280);
   }
-  function closePreview() { $('#pg-gpreview')?.remove(); previewFor = null; }
+  function closePreview() { clearTimeout(previewT); $('#pg-gpreview')?.remove(); previewFor = null; }
   async function newVideosOf(g) {
     const { seen = {}, marks = {}, watched = {} } = await chrome.storage.local.get(['seen', 'marks', 'watched']);
     const since = seen[g.id] || 0, m = marks[g.id] || {};
@@ -193,7 +288,7 @@
       const url = (v.short ? '/shorts/' : '/watch?v=') + v.vid;
       return h('a', { class: 'pg-gp-item', href: url, onclick: () => closePreview() },
         h('span', { class: 'pg-gp-thumb' }, h('img', { src: `https://i.ytimg.com/vi/${v.vid}/mqdefault.jpg`, loading: 'lazy', alt: '' }),
-          v.vid in durations ? h('span', { class: 'pg-dur' }, fmtDuration(durations[v.vid])) : null),
+          durBadge(v.vid)),
         h('span', { class: 'pg-gp-meta' }, h('span', { class: 'pg-gp-title' }, v.title),
           h('span', { class: 'pg-gp-sub' }, (v.author || c.name || '') + ' · ' + PG.relTime(v.published))));
     }) : [h('div', { class: 'pg-gp-loading' }, T('No hay vídeos nuevos.'))]),
@@ -226,7 +321,7 @@
     const item = (icon, label, fn) => h('button', { class: 'pg-vitem', onclick: fn }, h('span', { class: 'pg-vicon' }, PG.svgEl(icon, 18, 'currentColor')), h('span', {}, label));
     const menu = h('div', { id: 'pg-menu', 'data-kind': 'g-' + g.id },
       h('div', { class: 'pg-vlabel' }, g.name),
-      item('check', T('Marcar como leído'), async () => { menu.remove(); await markGroupSeen(g); }),
+      item('check', T('Marcar como visto'), async () => { menu.remove(); await markGroupSeen(g); }),
       item('chincheta', g.pinned ? T('Quitar de arriba') : T('Fijar arriba'), () => setFlag('pinned', !g.pinned, g.pinned ? T('«{0}» ya no está fijado', g.name) : T('«{0}» fijado arriba', g.name))),
       item(g.muted ? 'campana' : 'silencio', g.muted ? T('Activar novedades') : T('Silenciar'), () => setFlag('muted', !g.muted, g.muted ? T('«{0}» vuelve a mostrar novedades', g.name) : T('«{0}» silenciado: no mostrará novedades hasta que lo actives', g.name))),
       h('div', { class: 'pg-vsep' }),
@@ -251,8 +346,6 @@
     const menu = h('div', { id: 'pg-menu', 'data-kind': 'guide' },
       h('button', { class: 'pg-vitem', onclick: async () => { menu.remove(); await markAllSeen(); } },
         h('span', { class: 'pg-vicon' }, PG.svgEl('check', 18, 'currentColor')), h('span', {}, T('Marcar todo como visto'))),
-      h('button', { class: 'pg-vitem', onclick: () => { menu.remove(); updateNewCounts(true); } },
-        h('span', { class: 'pg-vicon' }, PG.svgEl('recargar', 18, 'currentColor')), h('span', {}, T('Buscar vídeos nuevos ahora'))),
       h('div', { class: 'pg-vsep' }),
       h('div', { class: 'pg-vlabel' }, T('Ordenar por')),
       opt('new', T('Vídeos nuevos')), opt('az', T('Nombre (A-Z)')), opt('za', T('Nombre (Z-A)')), opt('channels', T('Grupos con más canales')));
@@ -285,12 +378,13 @@
   // ---------- Novedades por grupo (para la barra lateral) ----------
   const newCounts = {};
   const groupLatest = {}; // groupId -> ms del último vídeo subido por sus canales
+  const channelNewCounts = {}; // groupId -> { clave de canal -> nº de vídeos nuevos suyos }
   let countingAt = 0;
   // Los últimos números se guardan para pintarlos al instante al cargar YouTube
-  const saveCountsCache = () => chrome.storage.local.set({ newCountsCache: { t: Date.now(), counts: Object.assign({}, newCounts), total: newTotal, latest: Object.assign({}, groupLatest) } }).catch(() => {});
+  const saveCountsCache = () => chrome.storage.local.set({ newCountsCache: { t: Date.now(), counts: Object.assign({}, newCounts), total: newTotal, latest: Object.assign({}, groupLatest), chans: Object.assign({}, channelNewCounts) } }).catch(() => {});
   chrome.storage.local.get('newCountsCache').then(({ newCountsCache: c }) => {
     if (!c || Date.now() - c.t > 12 * 3600e3 || countingAt) return;
-    Object.assign(newCounts, c.counts || {}); newTotal = c.total || 0; Object.assign(groupLatest, c.latest || {});
+    Object.assign(newCounts, c.counts || {}); newTotal = c.total || 0; Object.assign(groupLatest, c.latest || {}); Object.assign(channelNewCounts, c.chans || {});
     renderGuide(true);
   }).catch(() => {});
 
@@ -323,17 +417,29 @@
       for (const k of g.channels) { const c = state.channels[k]; for (const v of (c && feed[c.id]) || []) if (typeOk(v)) latest = Math.max(latest, v.published.getTime()); }
       if (latest) groupLatest[g.id] = latest;
       const since = seen[g.id];
-      if (!since || g.muted) { newCounts[g.id] = 0; continue; } // silenciado: sin novedades
+      if (!since || g.muted) { newCounts[g.id] = 0; channelNewCounts[g.id] = {}; continue; } // silenciado: sin novedades
       const m = marks[g.id] || {};
       let n = 0;
+      const perChan = {}; // canal (clave del grupo) -> nº de vídeos nuevos suyos, para el panel lateral
+      const seenVids = new Set();
       for (const k of g.channels) {
         const c = state.channels[k];
         for (const v of (c && feed[c.id]) || []) {
+          seenVids.add(v.vid);
           const isN = v.vid in m ? m[v.vid] : v.published.getTime() > since;
-          if (isN && !watched[v.vid] && typeOk(v)) { n++; allNew.add(v.vid); }
+          if (isN && !watched[v.vid] && typeOk(v)) { n++; allNew.add(v.vid); perChan[k] = (perChan[k] || 0) + 1; }
         }
       }
+      // Vídeos marcados manualmente como nuevos que ya no están en el feed reciente
+      // (el RSS de YouTube solo trae los últimos ~15 vídeos por canal), para que el
+      // numerito refleje también esas marcas manuales sobre vídeos más antiguos. No se
+      // pueden atribuir a un canal concreto (el feed reciente ya no los trae), así que
+      // solo cuentan para el total del grupo, no para el numerito por canal.
+      for (const vid in m) {
+        if (m[vid] && !seenVids.has(vid) && !watched[vid]) { n++; allNew.add(vid); }
+      }
       newCounts[g.id] = n;
+      channelNewCounts[g.id] = perChan;
     }
     newTotal = allNew.size;
     renderGuide(true);
@@ -348,15 +454,17 @@
 
   // Recuento completo: vuelve a leer los RSS (cada 15 min como mucho)
   let counting = null;
+  let reloadSpinning = false; // true mientras el icono ⟳ debe girar (lo lee renderGuideInner al reconstruir la cabecera)
+  function setReloadSpinning(v) { reloadSpinning = v; document.querySelectorAll('.pg-reload').forEach(b => b.classList.toggle('pg-busy', v)); }
   function updateNewCounts(force) {
     if (counting) return counting;
     const t0 = Date.now();
     counting = updateNewCountsNow(force).catch(e => console.warn('[YTBox] contadores', e)).finally(() => {
       counting = null;
-      // El icono gira al menos un momento, para que se note que ha comprobado
-      setTimeout(() => document.querySelectorAll('.pg-reload').forEach(b => b.classList.remove('pg-busy')), Math.max(0, 700 - (Date.now() - t0)));
+      // El icono da al menos una vuelta entera (dura lo mismo que la animación pg-spin, .45s), para que se note que ha comprobado
+      setTimeout(() => setReloadSpinning(false), Math.max(0, 450 - (Date.now() - t0)));
     });
-    document.querySelectorAll('.pg-reload').forEach(b => b.classList.add('pg-busy'));
+    setReloadSpinning(true);
     return counting;
   }
   async function updateNewCountsNow(force) {
@@ -399,7 +507,7 @@
 
   // Acceso al modo Descubrir (barra lateral y desplegable superior)
   function discoverEntry(cls, px, inGuide, close) {
-    const ico = h('span', { class: 'pg-tv-top-ico pg-disc-ico' }, PG.svgEl('brujula', px, '#ffffff'));
+    const ico = h('span', { class: 'pg-tv-top-ico pg-disc-ico' }, PG.svgEl('brujula', px, 'currentColor'));
     return h('a', { class: cls + ' pg-disc-entry', href: '#', title: T('Descubrir canales parecidos a los tuyos'), onclick: e => { e.preventDefault(); close && close(); openDiscover(); } },
       inGuide ? h('span', { class: 'pg-guide-logo' }, ico) : ico, h('span', { class: 'pg-guide-name' }, T('Descubrir')), goArrow());
   }
@@ -407,7 +515,7 @@
   // Acceso a «Nuevos vídeos» (todos los nuevos de todos los grupos)
   let newTotal = 0;
   function newVideosEntry(cls, px, inGuide, close) {
-    const ico = h('span', { class: 'pg-tv-top-ico' }, PG.svgEl('nuevos', px, '#ffffff'));
+    const ico = h('span', { class: 'pg-tv-top-ico' }, PG.svgEl('nuevos', px, 'currentColor'));
     return h('a', { class: cls + ' pg-new-entry', href: '#', title: newTotal ? T('{0} vídeos nuevos en tus grupos', newTotal) : T('Todos los vídeos nuevos de tus grupos'),
       onclick: e => { e.preventDefault(); close && close(); openGroup(NEW_ID); } },
       inGuide ? h('span', { class: 'pg-guide-logo' }, ico) : ico, h('span', { class: 'pg-guide-name' }, T('Nuevos vídeos')),
@@ -418,7 +526,7 @@
   // Fila «Modo TV» + sus preconfiguraciones plegadas en un desplegable (▸ 2 / ▾ 2)
   function tvBlock(cls, px, inGuide, close) {
     const presets = YTBoxTV.presets(state);
-    const ico = h('span', { class: 'pg-tv-top-ico' }, PG.svgEl('tv', px, '#ffffff'));
+    const ico = h('span', { class: 'pg-tv-top-ico' }, PG.svgEl('tv', px, 'currentColor'));
     const list = h('div', { class: 'pg-tv-presets-box' }, ...tvPresetRows(close));
     let open = !!state.settings.tvPresetsOpen;
     const caret = h('button', { class: 'pg-tv-caret', title: T('Mostrar u ocultar tus preconfiguraciones'), 'aria-label': T('Preconfiguraciones del Modo TV') });
@@ -488,11 +596,8 @@
     if (!sections) return;
     let box = $('#pg-guide', sections);
     if (box && !force) return;
-    if (!box) {
-      box = h('div', { id: 'pg-guide' });
-      const first = sections.firstElementChild;
-      first ? first.after(box) : sections.prepend(box);
-    }
+    if (!box) box = h('div', { id: 'pg-guide' });
+    placeGuideBox(sections, box);
     box.replaceChildren();
     const open = state.settings.sidebarOpen !== false;
     const moreBtn = h('button', { class: 'pg-guide-btn', title: T('Más opciones'), 'aria-label': T('Más opciones'), onclick: e => { e.stopPropagation(); openGuideMenu(moreBtn); } }, '⋮');
@@ -503,6 +608,7 @@
       } }, h('span', {}, 'YTBox'), h('span', { class: 'pg-guide-caret' }, open ? '▾' : '▸')),
       h('span', { class: 'pg-guide-actions' },
         h('button', { class: 'pg-guide-btn', title: T('Nuevo grupo'), 'aria-label': T('Nuevo grupo'), onclick: () => openManager('new') }, '+'),
+        h('button', { class: 'pg-guide-btn pg-reload' + (reloadSpinning ? ' pg-busy' : ''), title: T('Buscar vídeos nuevos ahora'), 'aria-label': T('Buscar vídeos nuevos ahora'), onclick: () => updateNewCounts(true) }, PG.svgEl('recargar', 14, 'currentColor')),
         h('button', { class: 'pg-guide-btn', title: T('Ajustes de YTBox'), 'aria-label': T('Ajustes de YTBox'), onclick: () => openManager('settings') }, '⚙'),
         moreBtn),
     ));
@@ -512,10 +618,27 @@
       discoverEntry('pg-guide-item pg-tv-entry', 16, true),
       newVideosEntry('pg-guide-item pg-tv-entry', 16, true),
       h('div', { class: 'pg-guide-sep' }));
+    // Lista de grupos: altura completa, o un máximo de filas con scroll (Ajustes → Opciones de portada)
+    const list = h('div', { class: 'pg-guide-list' });
+    box.append(list);
     if (!state.groups.length) {
-      box.append(h('div', { class: 'pg-guide-empty' }, T('Aún no tienes grupos. '), h('a', { href: '#', onclick: e => { e.preventDefault(); openManager('new'); } }, T('Crear uno'))));
+      list.append(h('div', { class: 'pg-guide-empty' }, T('Aún no tienes grupos. '), h('a', { href: '#', onclick: e => { e.preventDefault(); openManager('new'); } }, T('Crear uno'))));
     }
-    groupRows(box, 24, true);
+    groupRows(list, 24, true);
+    applyGuideListHeight(list);
+  }
+
+  // Altura del panel: «full» (por defecto, crece lo que haga falta) o «limit» (un máximo de filas, con scroll para el resto)
+  const PG_ROW_H = 40; // alto de cada .pg-guide-item, ver content.css
+  function applyGuideListHeight(list) {
+    if (state.settings.sidebarHeightMode === 'limit') {
+      const rows = Math.max(1, parseInt(state.settings.sidebarMaxRows, 10) || 5);
+      list.style.maxHeight = (rows * PG_ROW_H) + 'px';
+      list.style.overflowY = 'auto';
+    } else {
+      list.style.maxHeight = '';
+      list.style.overflowY = '';
+    }
   }
 
   // ---------- Botón flotante "Añadir a grupo" ----------
@@ -859,7 +982,7 @@
     if (virt) since = 0;
     else if (since === undefined) since = seenAll[groupId] || 0;
     const st = state.settings;
-    const filters = { channel: null, q: '', onlyNew: false,
+    const filters = { channels: new Set(), q: '', onlyNew: false,
       type: st.typeFilter || (st.hideShorts ? 'videos' : 'all'), // all | videos | shorts
       watch: st.watchFilter || 'all',                             // all | unwatched
       sort: st.sortBy || 'new',                                   // new | old | views | channel
@@ -900,22 +1023,29 @@
     };
     const viewSeg = segmented([['grid', T('Cuadrícula'), 'cuadricula'], ['compact', T('Cuadrícula compacta'), 'capas'], ['list', T('Lista'), 'lista']], () => state.settings.viewMode || 'grid',
       v => { state.settings.viewMode = v; applyView(); saveSetting('viewMode', v); });
-    const toolbar = h('div', { class: 'pg-toolbar' }, sortSel, periodSel, typeSeg, watchSeg, h('div', { class: 'pg-ov-spacer' }), viewSeg);
     // ---- Calendario de subidas
     let calOpen = !!state.settings.calOpen, calMonth = null, calTouched = false;
     const cal = h('div', { class: 'pg-cal', style: 'display:none' });
-    const calBtn = h('button', { class: 'pg-btn pg-cal-btn' + (calOpen ? ' on' : ''), title: T('Calendario: qué días se subió cada vídeo'), 'aria-label': T('Calendario de subidas'), 'aria-pressed': String(calOpen) }, PG.svgEl('calendario', 18, 'currentColor'));
-    calBtn.onclick = () => {
-      calOpen = !calOpen; calBtn.classList.toggle('on', calOpen); calBtn.setAttribute('aria-pressed', String(calOpen));
+    // Botón del calendario, con icono+texto, en la barra de herramientas (antes había también
+    // un icono-solo en la cabecera, pero el usuario pidió quitarlo porque pasaba desapercibido;
+    // este es ahora la única forma de abrirlo).
+    const calBtn2 = h('button', { class: 'pg-ovb' + (calOpen ? ' on' : ''), title: T('Calendario: qué días se subió cada vídeo'), 'aria-label': T('Calendario de subidas'), 'aria-pressed': String(calOpen) }, PG.svgEl('calendario', 18, 'currentColor'), T('Calendario'));
+    const toggleCal = () => {
+      calOpen = !calOpen;
+      calBtn2.classList.toggle('on', calOpen); calBtn2.setAttribute('aria-pressed', String(calOpen));
       if (!calOpen && filters.day) { filters.day = null; render(); }
       drawCal(); saveSetting('calOpen', calOpen);
     };
+    calBtn2.onclick = toggleCal;
+    // Botón «Descubrir» en la barra de herramientas: abre el modal de Descubrir con ESTE
+    // grupo ya seleccionado (no tiene sentido en el grupo virtual «Nuevos vídeos»).
+    const discoverBtn = virt ? null : h('button', { class: 'pg-ovb', title: T('Buscar canales parecidos a los de este grupo'), onclick: () => openDiscover(g.id) }, PG.svgEl('brujula', 18, 'currentColor'), T('Descubrir'));
+    const toolbar = h('div', { class: 'pg-toolbar' }, sortSel, periodSel, typeSeg, watchSeg, h('div', { class: 'pg-ov-spacer' }), discoverBtn, calBtn2, viewSeg);
     const markAllBtn = virt ? h('button', { class: 'pg-markall', title: T('Quita la etiqueta «Nuevo» de todos los vídeos en todos tus grupos'), onclick: async () => { await markAllSeen(); openGroup(NEW_ID); } }, T('✓ Marcar todos como vistos en los grupos')) : null;
     const head = h('div', { class: 'pg-ov-head' },
       PG.iconEl(g, 40), h('h2', {}, g.name), newCount, status,
       h('div', { class: 'pg-ov-spacer' }),
       search,
-      calBtn,
       h('button', { class: 'pg-btn', title: T('Recargar'), onclick: () => { g.channels.forEach(k => { const c = state.channels[k]; c && c.id && rssCache.delete(c.id); }); openGroup(groupId, since); } }, '⟳'),
       virt ? null : h('button', { class: 'pg-btn', title: T('Editar grupo'), onclick: () => openManager('group=' + g.id) }, '✎'),
       h('button', { class: 'pg-btn', title: T('Cerrar (Esc)'), onclick: closeOverlay }, '✕'));
@@ -938,8 +1068,10 @@
     playBtn.style.display = 'none'; modeSel.style.display = 'none'; actionSel.style.display = 'none'; // se muestran cuando hay vídeos
     const actions = h('div', { class: 'pg-actions' }, modeSel, clearSel, actionSel, playBtn);
     const grid = h('div', { class: 'pg-grid' });
-    overlay.append(head, h('div', { class: 'pg-row' }, chips, actions), toolbar, cal,
-      markAllBtn ? h('div', { class: 'pg-markall-row' }, markAllBtn) : null, grid);
+    // Ojo: a diferencia de h(), el .append() nativo SÍ convierte null en el texto "null" si se le cuela uno,
+    // así que aquí se filtran los huecos (p.ej. markAllBtn, que solo existe en el grupo virtual «Nuevos vídeos»).
+    overlay.append(...[head, h('div', { class: 'pg-row' }, chips, actions), toolbar, cal,
+      markAllBtn ? h('div', { class: 'pg-markall-row' }, markAllBtn) : null, grid].filter(Boolean));
     applyView();
     document.body.append(overlay);
     positionOverlay();
@@ -1022,6 +1154,16 @@
         if (watched[v.vid]) delete watched[v.vid]; else watched[v.vid] = Date.now();
         await chrome.storage.local.set({ watched }); render(); renderChips(); quickRecount().catch(() => {});
       },
+      // Desde el menú ⋮ de un vídeo: entra en modo «Seleccionar» (si no lo estaba ya) y
+      // marca de paso el vídeo sobre el que se pulsó.
+      selectVideo: async v => {
+        if (mode !== 'seleccionar') {
+          mode = 'seleccionar'; modeSel.value = 'seleccionar';
+          state.settings.playMode = mode; await PG.save({ settings: state.settings });
+        }
+        if (!selected.includes(v.vid)) selected.push(v.vid);
+        render();
+      },
     };
     const PERIOD = { day: 864e5, week: 7 * 864e5, month: 30 * 864e5 };
     // Filtros comunes (sin canal ni «solo nuevos»): tipo, periodo y vistos
@@ -1033,7 +1175,7 @@
     // Todos los filtros menos el día del calendario (el calendario cuenta con esto)
     const passNoDay = v => {
       const q = filters.q.toLowerCase();
-      return passBase(v) && (!filters.channel || v.channelId === filters.channel) && (!filters.onlyNew || isNew(v)) && (!q || v.title.toLowerCase().includes(q) || v.author.toLowerCase().includes(q));
+      return passBase(v) && (!filters.channels.size || filters.channels.has(v.channelId)) && (!filters.onlyNew || isNew(v)) && (!q || v.title.toLowerCase().includes(q) || v.author.toLowerCase().includes(q));
     };
     const drawCal = () => {
       cal.style.display = calOpen ? '' : 'none';
@@ -1182,7 +1324,10 @@
       const vids = visible();
       grid.replaceChildren(...vids.map(v => card(v, isNew(v), mode === 'seleccionar' ? { index: selected.indexOf(v.vid), toggle: toggleSelect } : null, menuCtx)));
       updatePlay();
-      if (!vids.length && done === chans.length) grid.append(h('div', { class: 'pg-empty' }, filters.onlyNew ? T('No hay vídeos nuevos desde tu última visita.') : T('No hay vídeos con estos filtros.')));
+      if (!vids.length) {
+        if (done === chans.length) grid.append(h('div', { class: 'pg-empty' }, filters.onlyNew ? T('No hay vídeos nuevos desde tu última visita.') : T('No hay vídeos con estos filtros.')));
+        else grid.append(h('div', { class: 'pg-empty pg-grid-loading' }, h('span', { class: 'pg-spin', style: 'display:inline-block' })));
+      }
       status.textContent = done < chans.length ? T('Cargando {0}/{1}…', done, chans.length) : T('{0} vídeos · {1} canales', vids.length, chans.length) + (filters.day ? T(' · el {0}/{1}', Number(filters.day.slice(8)), Number(filters.day.slice(5, 7))) : '') + (since ? T(' · última visita {0}', PG.relTime(new Date(since))) : '');
       drawCal();
       const n = all.filter(v => isNew(v) && passBase(v)).length;
@@ -1215,11 +1360,11 @@
     const renderChips = () => {
       const flags = { dormido: 0, ojoTachado: 0 };
       chips.replaceChildren(
-        h('button', { class: 'pg-chip' + (!filters.channel ? ' on' : ''), onclick: () => { filters.channel = null; renderChips(); render(); } }, T('Todos')),
+        h('button', { class: 'pg-chip' + (!filters.channels.size ? ' on' : ''), onclick: () => { filters.channels.clear(); renderChips(); render(); } }, T('Todos')),
         ...chans.filter(c => c.id && (!virt || all.some(v => v.channelId === c.id && isNew(v) && passBase(v)))).map(c => {
           const n = all.filter(v => v.channelId === c.id && isNew(v) && passBase(v)).length;
           const hl = health(c); if (hl) flags[hl.icon]++;
-          return h('button', { class: 'pg-chip' + (filters.channel === c.id ? ' on' : '') + (hl ? ' pg-chip-flag' : ''), title: c.name + (hl ? ' · ' + hl.text : ''), onclick: () => { filters.channel = filters.channel === c.id ? null : c.id; renderChips(); render(); } },
+          return h('button', { class: 'pg-chip' + (filters.channels.has(c.id) ? ' on' : '') + (hl ? ' pg-chip-flag' : ''), title: c.name + (hl ? ' · ' + hl.text : ''), onclick: () => { if (filters.channels.has(c.id)) filters.channels.delete(c.id); else filters.channels.add(c.id); renderChips(); render(); } },
             c.avatar ? h('img', { src: c.avatar, referrerpolicy: 'no-referrer' }) : null, c.name,
             hl ? h('span', { class: 'pg-chip-warn pg-warn-' + hl.icon, 'aria-label': hl.text }, PG.svgEl(hl.icon, 14, 'currentColor')) : null,
             n ? h('span', { class: 'pg-chip-new' }, String(n)) : null);
@@ -1260,12 +1405,16 @@
       chrome.storage.local.set({ chanHealth });
     });
     if (!virt) {
-      // Guardar la visita: la próxima vez se marcarán los vídeos publicados después de ahora
+      // Guardar la visita: la próxima vez se marcarán los vídeos publicados después de ahora.
+      // Ojo: esto tarda (va después de histP, que puede llevar un rato con canales con mucho
+      // historial), así que para entonces el usuario ya puede haber marcado algo como nuevo a
+      // mano dentro del grupo. Por eso NO se fuerza newCounts[groupId]=0 aquí: se deja que
+      // quickRecount() (esperado, no «fire and forget») calcule el número real con los datos
+      // guardados hasta ahora, que ya incluyen esa marca manual si la hubo.
       const seenNow = (await chrome.storage.local.get('seen')).seen || {};
       seenNow[groupId] = Date.now();
       await chrome.storage.local.set({ seen: seenNow });
-      newCounts[groupId] = 0; renderGuide(true); saveCountsCache();
-      quickRecount().catch(() => {}); // recalcula el total de «Nuevos vídeos» (con los datos ya guardados)
+      await quickRecount().catch(() => {});
     } // «Nuevos vídeos» no toca las marcas de los grupos
     // Completar avatar, nombre y @usuario de canales que solo tienen id (p. ej. importados de PocketTube).
     // En «Nuevos vídeos», solo los canales que tienen algo nuevo
@@ -1296,7 +1445,12 @@
       h('span', { class: 'pg-hplay', 'aria-hidden': 'true' }, PG.svgEl('reproducir', 30, '#ffffff')),
       h('div', { class: 'pg-hbtns' },
         act('reloj', T('Ver más tarde'), async b => {
-          try { await YTAPI.watchLater(v.vid); b.classList.add('on'); toast(T('Guardado en «Ver más tarde»')); } catch (err) { toast(err.message, true); }
+          const icon = b.querySelector('svg');
+          const spin = h('span', { class: 'pg-spin pg-spin-w', style: 'margin:0' });
+          b.disabled = true; if (icon) icon.style.display = 'none'; b.append(spin);
+          try { await YTAPI.watchLater(v.vid); b.classList.add('on'); toast(T('Guardado en «Ver más tarde»')); }
+          catch (err) { toast(err.message, true); }
+          finally { spin.remove(); if (icon) icon.style.display = ''; b.disabled = false; }
         }),
         act('listaMas', T('Guardar en una lista de reproducción'), async b => {
           closeVideoMenu();
@@ -1336,7 +1490,7 @@
         seenIt ? h('span', { class: 'pg-watched-bar' }) : null,
         !sel && ctx ? hoverActions(v, ctx) : null,
         check,
-        v.short ? h('span', { class: 'pg-badge' }, 'SHORT') : (v.vid in durations ? h('span', { class: 'pg-dur' }, fmtDuration(durations[v.vid])) : null)),
+        v.short ? h('span', { class: 'pg-badge' }, 'SHORT') : durBadge(v.vid)),
       h('div', { class: 'pg-meta' },
         ch && ch.avatar ? h('img', { class: 'pg-avatar pg-to-channel', src: ch.avatar, referrerpolicy: 'no-referrer', title: T('Ir al canal'), onclick: goChannel }) : h('span', { class: 'pg-avatar' }),
         h('div', {},
@@ -1347,7 +1501,13 @@
           ctx && ctx.groupsOf ? h('div', { class: 'pg-card-groups' }, ...ctx.groupsOf(v).map(g => h('button', { class: 'pg-card-group', title: T('Abrir el grupo «') + g.name + '»',
             onclick: e => { e.preventDefault(); e.stopPropagation(); openGroup(g.id); } }, PG.iconEl(g, 14), g.name))) : null,
           v.desc ? h('div', { class: 'pg-desc' }, v.desc.slice(0, 300)) : null),
-        !sel && ctx ? h('button', { class: 'pg-dots', title: T('Más acciones'), onclick: e => { e.preventDefault(); e.stopPropagation(); openVideoMenu(e.currentTarget, v, ctx); } }, '⋮') : null));
+        !sel && ctx ? h('button', { class: 'pg-dots', title: T('Más acciones'), onclick: e => { e.preventDefault(); e.stopPropagation(); openVideoMenu(e.currentTarget, v, ctx); } }, '⋮') : null),
+      // Abajo a la derecha de TODA la tarjeta (no de la miniatura): quita/pone la marca de nuevo
+      !sel && ctx ? h('button', {
+        class: 'pg-watch-btn' + (fresh ? ' on' : ''),
+        title: fresh ? T('Quitar marca de nuevo') : T('Marcar como nuevo'),
+        onclick: e => { e.preventDefault(); e.stopPropagation(); ctx.toggleNew(v); },
+      }, PG.svgEl('check', 16, '#ffffff')) : null);
     if (!sel && ctx) a.addEventListener('click', () => ctx.opened(v));
     // En modo «Seleccionar», pulsar el vídeo lo marca en vez de abrirlo
     if (sel) a.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); sel.toggle(v.vid, a); });
@@ -1390,7 +1550,9 @@
       const ch = Object.values(state.channels).find(c => c.id === v.channelId);
       openChannelGroupsMenu(groupsItem, { key: ch ? ch.key : v.channelId, name: v.author || (ch && ch.name) || '', href: 'https://www.youtube.com/channel/' + v.channelId });
     } }, h('span', { class: 'pg-vicon' }, PG.svgEl('carpeta', 20, 'currentColor')), h('span', {}, T('Cambiar los grupos del canal…')));
-    menu.append(
+    // Ojo: a diferencia de h(), el .append() nativo SÍ convierte null en el texto "null" si se
+    // le cuela uno, así que se filtran los huecos (el ítem «Seleccionar» solo existe si ctx lo trae).
+    menu.append(...[
       item('cola', T('Añadir a la cola'), async () => { closeVideoMenu(); addToYTQueue(v); }),
       item('reloj', T('Ver más tarde'), async () => {
         closeVideoMenu();
@@ -1402,7 +1564,8 @@
       h('div', { class: 'pg-vsep' }),
       item('estrella', ctx.isNew(v) ? T('Quitar marca de nuevo') : T('Marcar como nuevo'), async () => { closeVideoMenu(); await ctx.toggleNew(v); }),
       item('ojo', ctx.isWatched(v) ? T('Marcar como no visto') : T('Marcar como visto'), async () => { closeVideoMenu(); await ctx.toggleWatched(v); }),
-    );
+      ctx.selectVideo ? item('check', T('Seleccionar'), async () => { closeVideoMenu(); await ctx.selectVideo(v); }) : null,
+    ].filter(Boolean));
     placeMenu(menu, btn);
   }
 
@@ -1906,11 +2069,13 @@
   }
 
   // ---------- Modo Descubrir: canales parecidos que aún no tienes ----------
-  function openDiscover() {
+  // presetGroupId: abrir ya con ESE grupo marcado (botón «Descubrir» de la cabecera de un
+  // grupo), en vez de con la última selección guardada.
+  function openDiscover(presetGroupId) {
     $('#pg-tv')?.remove();
     const cfg = Object.assign({}, YTBoxDiscover.DEFAULTS, state.settings.discover || {});
-    const groupsSel = new Set(cfg.groups.filter(id => state.groups.some(g => g.id === id)));
-    const chansSel = new Set(cfg.channels.filter(k => state.channels[k]));
+    const groupsSel = new Set(presetGroupId && state.groups.some(g => g.id === presetGroupId) ? [presetGroupId] : cfg.groups.filter(id => state.groups.some(g => g.id === id)));
+    const chansSel = new Set(presetGroupId ? [] : cfg.channels.filter(k => state.channels[k]));
     const root = h('div', { id: 'pg-tv', class: 'pg-disc', role: 'dialog', 'aria-modal': 'true', 'aria-label': T('Descubrir canales') });
     ['keydown', 'keyup', 'keypress'].forEach(t => root.addEventListener(t, e => { e.stopPropagation(); if (t === 'keydown' && e.key === 'Escape') root.remove(); }));
     root.addEventListener('mousedown', e => { if (e.target === root) root.remove(); });
@@ -2188,13 +2353,12 @@
     const cards = show.map(v => {
       const c = byId.get(v.channelId) || {};
       const url = '/watch?v=' + v.vid;
-      const dur = v.vid in durations ? fmtDuration(durations[v.vid]) : null;
       return h('div', { class: 'pg-home-card' + (watched[v.vid] ? ' pg-home-watched' : '') },
         h('a', { class: 'pg-home-thumb', href: url },
           h('img', { src: `https://i.ytimg.com/vi/${v.vid}/mqdefault.jpg`, loading: 'lazy', alt: '' }),
           isNewV(v) && !watched[v.vid] ? h('span', { class: 'pg-home-new' }, T('Nuevo')) : null,
           watched[v.vid] ? h('span', { class: 'pg-home-seen' }, 'VISTO') : null,
-          dur ? h('span', { class: 'pg-dur' }, dur) : null,
+          durBadge(v.vid),
           hoverActions(v, homeCtx)),
         h('div', { class: 'pg-home-meta' },
           c.avatar ? h('img', { class: 'pg-home-av', src: c.avatar, referrerpolicy: 'no-referrer', alt: '' }) : h('span', { class: 'pg-home-av' }),
@@ -2219,7 +2383,7 @@
     const menu = h('div', { id: 'pg-menu', 'data-kind': 'home' },
       ...homeGroups().map(g => h('button', { class: 'pg-vitem' + (g.id === home.groupId ? ' on' : ''), onclick: () => {
         menu.remove(); if (g.id === home.groupId) return; home.groupId = g.id; home.expanded = false; loadHome(); } },
-        PG.iconEl(g, 22), h('span', {}, g.name), newCounts[g.id] ? h('span', { class: 'pg-guide-new', style: 'margin-left:auto' }, String(newCounts[g.id])) : null)));
+        PG.iconEl(g, 22), h('span', {}, g.name), newCounts[g.id] ? h('span', { class: newBadgeClass(), style: 'margin-left:auto' }, String(newCounts[g.id])) : null)));
     document.body.append(menu);
     const r = btn.getBoundingClientRect();
     menu.style.maxHeight = Math.max(200, window.innerHeight - r.bottom - 20) + 'px'; menu.style.overflow = 'auto';

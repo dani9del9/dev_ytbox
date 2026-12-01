@@ -57,7 +57,7 @@ function applyTheme() {
   r.setProperty('--bg', v.bg); r.setProperty('--panel', v.panel); r.setProperty('--panel2', v.panel2);
   r.setProperty('--line', v.line); r.setProperty('--txt', v.txt); r.setProperty('--mut', v.mut);
   r.setProperty('--acc', v.acc); r.setProperty('--acc2', v.acc2); r.setProperty('--grad', v.grad);
-  r.setProperty('--acc-soft', v.accSoft); r.setProperty('--shadow', v.shadow);
+  r.setProperty('--acc-soft', v.accSoft); r.setProperty('--shadow', v.shadow); r.setProperty('--fg', v.fg);
   document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
   const bl = document.querySelector('.brand-logo');
   if (bl) bl.replaceChildren(PG.logoEl(30, v.acc, v.acc2));
@@ -108,24 +108,15 @@ window.addEventListener('hashchange', route);
 function go(v) { view = v; render(); }
 
 // ---------- Barra lateral ----------
+// Los grupos salen siempre ordenados por número de canales (de más a menos; empate por nombre)
 function renderSide() {
   const list = $('#groupList');
   list.replaceChildren();
-  state.groups.forEach((g, i) => {
-    const it = h('div', { class: 'g-item' + (view.name === 'group' && view.id === g.id ? ' on' : ''), draggable: 'true' },
+  const sorted = state.groups.slice().sort((a, b) => (b.channels.length - a.channels.length) || a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }));
+  sorted.forEach(g => {
+    const it = h('div', { class: 'g-item' + (view.name === 'group' && view.id === g.id ? ' on' : '') },
       PG.iconEl(g, 26), h('span', { class: 'n' }, g.name), h('span', { class: 'c' }, String(g.channels.length)));
     it.onclick = () => go({ name: 'group', id: g.id });
-    it.ondragstart = e => { e.dataTransfer.setData('text/plain', String(i)); };
-    it.ondragover = e => { e.preventDefault(); it.classList.add('drag-over'); };
-    it.ondragleave = () => it.classList.remove('drag-over');
-    it.ondrop = async e => {
-      e.preventDefault(); it.classList.remove('drag-over');
-      const from = +e.dataTransfer.getData('text/plain');
-      if (isNaN(from) || from === i) return;
-      const [m] = state.groups.splice(from, 1);
-      state.groups.splice(i, 0, m);
-      await persist(['groups']); render();
-    };
     list.append(it);
   });
   if (!state.groups.length) list.append(h('div', { class: 'muted', style: 'padding:8px 10px' }, T('Sin grupos todavía')));
@@ -373,36 +364,123 @@ function renderSettings(main) {
   const drawTheme = () => themeSeg.replaceChildren(...[['light', T('☀️ Claro')], ['dark', T('🌙 Oscuro')], ['auto', T('🌓 Automático')]].map(([v, t]) =>
     h('button', { class: (st.theme || 'light') === v ? 'on' : '', onclick: () => { st.theme = v; drawTheme(); applyTheme(); saveLater(); } }, t)));
   drawTheme();
-  const picker = (key, idx) => {
-    const inp = h('input', { type: 'color', value: st[key] || PG.DEFAULT_COLORS[idx] });
+  const picker = (key, def) => {
+    const inp = h('input', { type: 'color', value: st[key] || def });
     const code = h('code', {}, inp.value);
-    inp.oninput = () => { st[key] = inp.value; code.textContent = inp.value; applyTheme(); saveLater(); };
+    inp.oninput = () => {
+      st[key] = inp.value; code.textContent = inp.value;
+      applyTheme(); saveLater();
+    };
     return { el: h('div', { class: 'color-pick' }, inp, code), inp, code };
   };
-  const p1 = picker('color1', 0), p2 = picker('color2', 1);
+  const p1 = picker('color1', PG.DEFAULT_COLORS[0]), p2 = picker('color2', PG.DEFAULT_COLORS[1]), p3 = picker('colorText', PG.DEFAULT_COLOR_TEXT);
+  // Temas de color predefinidos (select junto al botón «Restablecer»): 10 combinaciones de degradado + color de
+  // texto, elegidas para que queden elegantes sin necesidad de tocar cada color a mano. «Por defecto» = los
+  // mismos valores que usa «Restablecer» (PG.DEFAULT_COLORS / PG.DEFAULT_COLOR_TEXT).
+  const THEMES = [
+    { id: 'default', name: T('Por defecto'), c1: PG.DEFAULT_COLORS[0], c2: PG.DEFAULT_COLORS[1], fg: PG.DEFAULT_COLOR_TEXT },
+    { id: 'oceano', name: T('Océano'), c1: '#70d0e1', c2: '#413ba5', fg: '#ffffff' },
+    { id: 'atardecer', name: T('Atardecer'), c1: '#f97316', c2: '#db2777', fg: '#ffffff' },
+    { id: 'bosque', name: T('Bosque'), c1: '#15803d', c2: '#8bd228', fg: '#ffffff' },
+    { id: 'medianoche', name: T('Medianoche'), c1: '#312e81', c2: '#f089a3', fg: '#ffffff' },
+    { id: 'vino', name: T('Vino'), c1: '#7f1d1d', c2: '#df2691', fg: '#ffffff' },
+    { id: 'lavanda', name: T('Lavanda'), c1: '#ee3a79', c2: '#ebc1f0', fg: '#ffffff' },
+    { id: 'ambar', name: T('Ámbar'), c1: '#ef681f', c2: '#ffd814', fg: '#ffffff' },
+    { id: 'esmeralda', name: T('Esmeralda'), c1: '#62c083', c2: '#8ca6d9', fg: '#ffffff' },
+    { id: 'grafito', name: T('Grafito'), c1: '#1f2937', c2: '#4b5563', fg: '#ffffff' },
+  ];
+  // «Personal»: el usuario puede guardar su propia combinación de colores (botón «Guardar
+  // personal») para recuperarla luego desde este mismo desplegable. Se guarda en
+  // settings.personalTheme ({c1,c2,fg}) y SOLO aparece en el desplegable si existe.
+  const PERSONAL_ID = 'personal';
+  const allThemes = () => st.personalTheme ? THEMES.concat([{ id: PERSONAL_ID, name: T('Personal'), c1: st.personalTheme.c1, c2: st.personalTheme.c2, fg: st.personalTheme.fg }]) : THEMES;
+  const themeSel = h('select', { class: 'tv-select' });
+  const drawThemeOptions = () => themeSel.replaceChildren(...allThemes().map(t => h('option', { value: t.id }, t.name)));
+  drawThemeOptions();
+  const curC1 = st.color1 || PG.DEFAULT_COLORS[0], curC2 = st.color2 || PG.DEFAULT_COLORS[1], curFg = st.colorText || PG.DEFAULT_COLOR_TEXT;
+  const curTheme = allThemes().find(t => t.c1 === curC1 && t.c2 === curC2 && t.fg === curFg);
+  if (curTheme) themeSel.value = curTheme.id;
+  themeSel.onchange = () => {
+    const t = allThemes().find(x => x.id === themeSel.value); if (!t) return;
+    st.color1 = t.c1; st.color2 = t.c2; st.colorText = t.fg;
+    p1.inp.value = t.c1; p1.code.textContent = t.c1; p2.inp.value = t.c2; p2.code.textContent = t.c2;
+    p3.inp.value = t.fg; p3.code.textContent = t.fg;
+    applyTheme(); saveLater();
+  };
+  const saveThemeBtn = h('button', { class: 'secondary' }, T('Guardar personal'));
+  saveThemeBtn.onclick = () => {
+    st.personalTheme = { c1: st.color1 || PG.DEFAULT_COLORS[0], c2: st.color2 || PG.DEFAULT_COLORS[1], fg: st.colorText || PG.DEFAULT_COLOR_TEXT };
+    persist(['settings']);
+    drawThemeOptions(); themeSel.value = PERSONAL_ID;
+    const prev = saveThemeBtn.textContent;
+    saveThemeBtn.textContent = T('✔ Guardado'); saveThemeBtn.disabled = true;
+    setTimeout(() => { saveThemeBtn.textContent = prev; saveThemeBtn.disabled = false; }, 1500);
+  };
   // ---- Opciones de portada (YouTube)
   const check = (key, def, title, desc) => {
     const cb = h('input', { type: 'checkbox' }); cb.checked = def ? st[key] !== false : !!st[key];
     cb.onchange = () => { st[key] = cb.checked; persist(['settings']); };
     return h('label', { class: 'set-check' }, cb, h('span', {}, h('b', {}, title), h('small', {}, desc)));
   };
+  // Altura del panel de YTBox en el panel lateral de YouTube: altura completa o un máximo de grupos visibles
+  const heightMode = st.sidebarHeightMode === 'limit' ? 'limit' : 'full';
+  const rowsInput = h('input', { type: 'number', class: 'rows-input', min: '1', step: '1', value: String(st.sidebarMaxRows || 5) });
+  rowsInput.disabled = heightMode !== 'limit';
+  const radioFull = h('input', { type: 'radio', name: 'sidebarHeightMode' });
+  const radioLimit = h('input', { type: 'radio', name: 'sidebarHeightMode' });
+  radioFull.checked = heightMode === 'full';
+  radioLimit.checked = heightMode === 'limit';
+  radioFull.onchange = () => { st.sidebarHeightMode = 'full'; rowsInput.disabled = true; persist(['settings']); };
+  radioLimit.onchange = () => { st.sidebarHeightMode = 'limit'; rowsInput.disabled = false; rowsInput.focus(); persist(['settings']); };
+  rowsInput.oninput = () => { st.sidebarMaxRows = Math.max(1, parseInt(rowsInput.value, 10) || 5); saveLater(); };
+  // Estilo aviso de nuevos vídeos: estilo del numerito que indica vídeos nuevos en cada grupo (panel lateral de YouTube)
+  const badgeSel = h('select', { class: 'tv-select' }, h('option', { value: 'colorful' }, T('Colorido')), h('option', { value: 'discrete' }, T('Discreto')));
+  badgeSel.value = st.newVideosBadgeStyle === 'discrete' ? 'discrete' : 'colorful';
+  const badgeDemo = h('span', { class: 'set-badge-demo' }, '3');
+  const drawBadgeDemo = () => badgeDemo.classList.toggle('discrete', badgeSel.value === 'discrete');
+  drawBadgeDemo();
+  badgeSel.onchange = () => { st.newVideosBadgeStyle = badgeSel.value; drawBadgeDemo(); persist(['settings']); };
+  // Posición de YTBox en la barra lateral: dónde se inserta el cuadro de YTBox respecto a las
+  // secciones nativas de YouTube (Tú, Más de YouTube, Explorar, Suscripciones). Por defecto, justo
+  // debajo de Inicio/Shorts (que es, hoy por hoy, también justo antes de las demás secciones).
+  const positionSel = h('select', { class: 'tv-select' },
+    h('option', { value: 'subs' }, T('Sobre «Suscripciones»')),
+    h('option', { value: 'you' }, T('Sobre «Tú»')),
+    h('option', { value: 'more' }, T('Sobre «Más de YouTube»')),
+    h('option', { value: 'explore' }, T('Sobre «Explorar»')));
+  positionSel.value = ['you', 'more', 'explore'].includes(st.sidebarPosition) ? st.sidebarPosition : 'subs';
+  positionSel.onchange = () => { st.sidebarPosition = positionSel.value; persist(['settings']); };
   main.append(h('div', { class: 'card', id: 'set-features' }, h('h3', { style: 'margin-top:0' }, T('🏠 Opciones de portada')),
     check('homeShelf', true, T('Estante de YTBox en la portada de YouTube'),
       T('Entre las recomendaciones de la portada, los 3 últimos vídeos de uno de tus grupos (al azar, se puede cambiar) con botones para ver los 3 anteriores y siguientes.')),
     check('onlyNewGroups', false, T('Mostrar solo los grupos con vídeos nuevos'),
       T('En el panel lateral de YouTube solo salen los grupos que tienen vídeos nuevos (los fijados también se ocultan si no tienen novedades).')),
     check('previewNewInMenu', false, T('Previsualizar nuevos en menú'),
-      T('Al pasar el ratón por un grupo con vídeos nuevos en el panel lateral, se despliega a su derecha un panel con esos vídeos.'))));
+      T('Al pasar el ratón por un grupo con vídeos nuevos en el panel lateral, se despliega a su derecha un panel con esos vídeos.')),
+    check('showGroupChannelsInSidebar', false, T('Mostrar canales del grupo en el panel de portada'),
+      T('Cada grupo del panel lateral lleva una flechita para desplegar debajo la lista de sus canales (pulsa uno para ir a su canal) y volver a plegarla.')),
+    h('div', { class: 'set-row' }, h('label', { class: 'lbl' }, T('Estilo aviso de nuevos vídeos')), badgeSel, badgeDemo),
+    h('div', { class: 'set-row' }, h('label', { class: 'lbl' }, T('Posición de YTBox en la barra lateral')), positionSel),
+    h('div', { class: 'set-height' }, h('b', {}, T('Altura del panel de YTBox en la barra lateral')),
+      h('small', {}, T('Controla cuánto ocupa la lista de grupos en el panel lateral de YouTube; con un máximo, el resto de grupos se ven haciendo scroll dentro del panel.')),
+      h('label', { class: 'set-radio' }, radioFull, h('span', {}, T('Altura completa'))),
+      h('label', { class: 'set-radio' }, radioLimit, h('span', {}, T('Mostrar un máximo de')), rowsInput, h('span', {}, T('grupos'))))));
   main.append(h('div', { class: 'card' }, h('h3', { style: 'margin-top:0' }, T('🎨 Apariencia')),
-    h('p', {}, T('Elige el tema y los dos colores de la app. Se usan en degradado (el primero domina la mitad) en botones, etiquetas y títulos, aquí y dentro de YouTube. «Automático» sigue el tema de YouTube o el de tu sistema.')),
+    h('p', {}, T('Elige el tema y los colores de la app: 1 y 2 se usan en degradado (el primero domina la mitad) en botones, etiquetas y títulos, aquí y dentro de YouTube; el de texto pinta el texto de esos botones y etiquetas y los iconos del menú (Modo TV, Descubrir, Calendario…), pero no los iconos de tus grupos (súbelo a oscuro si usas colores muy claros y no se lee). «Automático» sigue el tema de YouTube o el de tu sistema.')),
     h('div', { class: 'set-row' }, h('label', { class: 'lbl' }, T('Tema')), themeSeg),
     h('div', { class: 'set-row' }, h('label', { class: 'lbl' }, T('Color 1')), p1.el, h('label', { class: 'lbl', style: 'min-width:auto;margin-left:14px' }, T('Color 2')), p2.el,
+      h('label', { class: 'lbl', style: 'min-width:auto;margin-left:14px' }, T('Color del texto')), p3.el,
       h('button', { class: 'secondary', onclick: () => {
-        st.color1 = PG.DEFAULT_COLORS[0]; st.color2 = PG.DEFAULT_COLORS[1];
+        st.color1 = PG.DEFAULT_COLORS[0]; st.color2 = PG.DEFAULT_COLORS[1]; st.colorText = PG.DEFAULT_COLOR_TEXT;
         p1.inp.value = st.color1; p1.code.textContent = st.color1; p2.inp.value = st.color2; p2.code.textContent = st.color2;
+        p3.inp.value = st.colorText; p3.code.textContent = st.colorText; themeSel.value = 'default';
         applyTheme(); saveLater();
-      } }, T('Restablecer'))),
-    h('div', { class: 'grad-preview' }, 'YTBox')));
+      } }, T('Restablecer')),
+      saveThemeBtn,
+      h('label', { class: 'lbl', style: 'min-width:auto;margin-left:auto' }, T('Temas')), themeSel),
+    h('div', { class: 'grad-preview' }, 'YTBox'),
+    check('playerBarColor', false, T('Recolorear la barra del reproductor de YouTube'),
+      T('La barra de progreso del vídeo (y el tirador para arrastrar) usan el color 1 y el degradado de YTBox en vez del rojo de YouTube.'))));
   // ---- Idioma
   const langSel = h('select', { class: 'tv-select', 'aria-label': T('Idioma') }, ...YTBOX_LANGS.map(([v, n]) => h('option', { value: v }, n)));
   langSel.value = T.lang();
@@ -532,7 +610,7 @@ function selectedChips(set, onChange) {
 
 function modeIcon(name, size) {
   const small = size === 'small';
-  return h('span', { class: 'mode-ico' + (small ? ' small' : '') }, PG.svgEl(name, small ? 14 : 24, '#ffffff'));
+  return h('span', { class: 'mode-ico' + (small ? ' small' : '') }, PG.svgEl(name, small ? 14 : 24, 'currentColor'));
 }
 
 // ---------- Ayuda ----------
@@ -561,13 +639,13 @@ function renderHelp(main) {
     toc.replaceChildren(...list.map(s => h('a', { href: '#help=' + s.id, onclick: e => { e.preventDefault(); $('#help-' + s.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } },
       h('span', { class: 'mode-ico small plain' }, PG.svgEl(s.icon, 16, 'currentColor')), s.title)));
     body.replaceChildren(...(list.length ? list.map(s => h('section', { class: 'card help-sec', id: 'help-' + s.id },
-      h('h2', {}, h('span', { class: 'mode-ico' }, PG.svgEl(s.icon, 22, '#ffffff')), s.title), ...s.blocks.map(blockEl).filter(Boolean)))
+      h('h2', {}, h('span', { class: 'mode-ico' }, PG.svgEl(s.icon, 22, 'currentColor')), s.title), ...s.blocks.map(blockEl).filter(Boolean)))
       : [h('div', { class: 'card muted' }, T('No hay nada en la ayuda que coincida con tu búsqueda.'))]));
   };
   q.oninput = draw;
   draw();
   main.append(
-    h('h1', { class: 'mode-title' }, h('span', { class: 'mode-ico' }, PG.svgEl('ayuda', 24, '#ffffff')), T('Ayuda')),
+    h('h1', { class: 'mode-title' }, h('span', { class: 'mode-ico' }, PG.svgEl('ayuda', 24, 'currentColor')), T('Ayuda')),
     h('p', { class: 'muted', style: 'max-width:760px;margin:-12px 0 24px' }, T('Cómo funciona YTBox y todas sus opciones.')),
     h('div', { class: 'help-layout' }, h('div', { class: 'help-side' }, q, toc), body));
   if (view.section) setTimeout(() => $('#help-' + view.section)?.scrollIntoView({ block: 'start' }), 50);
@@ -674,7 +752,7 @@ function renderCalendar(main) {
           const url = 'https://www.youtube.com/' + (v.short ? 'shorts/' : 'watch?v=') + v.vid;
           return h('a', { class: 'cal-vid', href: url, target: '_blank', rel: 'noopener' },
             h('span', { class: 'cal-thumb' }, h('img', { src: `https://i.ytimg.com/vi/${v.vid}/mqdefault.jpg`, loading: 'lazy', alt: '' }),
-              v.short ? h('span', { class: 'cal-dur' }, 'SHORT') : (v.vid in durations ? h('span', { class: 'cal-dur' }, fmtDurC(durations[v.vid])) : null)),
+              v.short ? h('span', { class: 'cal-dur' }, 'SHORT') : (durations[v.vid] === 'upcoming' ? h('span', { class: 'cal-dur' }, T('Próximamente')) : (v.vid in durations ? h('span', { class: 'cal-dur' }, fmtDurC(durations[v.vid])) : null))),
             h('span', { class: 'cal-vinfo' }, h('b', {}, v.title),
               h('small', {}, `${c.name || ''} · ${v.published.toLocaleTimeString(T.locale(), { hour: '2-digit', minute: '2-digit' })}`),
               h('span', { class: 'cal-tags' }, ...(groupsOf.get(v.channelId) || []).map(g => h('span', { class: 'cal-tag' }, PG.iconEl(g, 14), g.name)))));

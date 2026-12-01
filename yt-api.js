@@ -186,13 +186,20 @@ const YTAPI = (() => {
         const meta = [];
         (function w(x) { if (!x || typeof x !== 'object') return; if (Array.isArray(x)) { x.forEach(w); return; } if (typeof x.content === 'string' && x.content.length < 60) meta.push(x.content); for (const k in x) w(x[k]); })(l.metadata && l.metadata.lockupMetadataViewModel && l.metadata.lockupMetadataViewModel.metadata);
         const ago = meta.map(parseAgo).find(Boolean) || null;
-        if (dur) out.push({ vid: l.contentId, channelId, title: (l.metadata && l.metadata.lockupMetadataViewModel && l.metadata.lockupMetadataViewModel.title && l.metadata.lockupMetadataViewModel.title.content) || '', seconds: parseDur(dur), published: ago,
+        const title = (l.metadata && l.metadata.lockupMetadataViewModel && l.metadata.lockupMetadataViewModel.title && l.metadata.lockupMetadataViewModel.title.content) || '';
+        if (dur) out.push({ vid: l.contentId, channelId, title, seconds: parseDur(dur), published: ago,
+          members: MEMBERS_RE.test(js) });
+        // Estreno/directo programado: sin duración todavía (YouTube muestra «Se estrenará en…»)
+        else if (js.includes('upcomingEventData')) out.push({ vid: l.contentId, channelId, title, upcoming: true, published: ago,
           members: MEMBERS_RE.test(js) });
         return;
       }
       if (o.videoRenderer && o.videoRenderer.videoId) { // formato antiguo
         const r = o.videoRenderer, dur = r.lengthText && r.lengthText.simpleText;
-        if (dur) out.push({ vid: r.videoId, channelId, title: (r.title && r.title.runs && r.title.runs[0] && r.title.runs[0].text) || '', seconds: parseDur(dur), published: parseAgo(r.publishedTimeText && r.publishedTimeText.simpleText),
+        const title = (r.title && r.title.runs && r.title.runs[0] && r.title.runs[0].text) || '';
+        if (dur) out.push({ vid: r.videoId, channelId, title, seconds: parseDur(dur), published: parseAgo(r.publishedTimeText && r.publishedTimeText.simpleText),
+          members: MEMBERS_RE.test(JSON.stringify(r.badges || [])) });
+        else if (r.upcomingEventData) out.push({ vid: r.videoId, channelId, title, upcoming: true, published: parseAgo(r.publishedTimeText && r.publishedTimeText.simpleText),
           members: MEMBERS_RE.test(JSON.stringify(r.badges || [])) });
         return;
       }

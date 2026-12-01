@@ -1,6 +1,8 @@
 // Utilidades compartidas: almacenamiento, iconos y resolución de canales.
 const PG = (() => {
   const DEFAULT_STATE = { groups: [], channels: {}, settings: { hideShorts: false, sidebarOpen: true, recentIcons: [] } };
+  // Color del texto de los botones/etiquetas que van sobre el degradado de la app (variable --fg / --pg-fg, ver themeVars).
+  const DEFAULT_COLOR_TEXT = '#ffffff';
 
   // En Firefox, las peticiones desde un content script se hacen mejor «como la página» (content.fetch):
   // llevan las cookies de YouTube y el origen correcto. En Chrome y en las páginas de la extensión, fetch normal.
@@ -166,13 +168,14 @@ const PG = (() => {
     const p = PALETTES[dark ? 'dark' : 'light'];
     const c1 = (settings && settings.color1) || DEFAULT_COLORS[0];
     const c2 = (settings && settings.color2) || DEFAULT_COLORS[1];
+    const fg = (settings && settings.colorText) || DEFAULT_COLOR_TEXT;
     return Object.assign({}, p, {
-      acc: c1, acc2: c2,
+      acc: c1, acc2: c2, fg,
       grad: `linear-gradient(135deg,${c1} 50%,${c2} 100%)`,
       accSoft: `color-mix(in srgb,${c1} ${dark ? 22 : 16}%,${p.bg})`,
       shadow: `color-mix(in srgb,${c2} 32%,transparent)`,
     });
   }
 
-  return { fetch: pageFetch, load, save, uid, keyFromHref, resolveChannel, ensureChannelId, iconEl, svgEl, logoEl, relTime, fmtViews, isDark, themeVars, DEFAULT_COLORS };
+  return { fetch: pageFetch, load, save, uid, keyFromHref, resolveChannel, ensureChannelId, iconEl, svgEl, logoEl, relTime, fmtViews, isDark, themeVars, DEFAULT_COLORS, DEFAULT_COLOR_TEXT };
 })();

@@ -1,11 +1,11 @@
-:root{--shadow:rgba(156,93,195,.25);--bg:#f6f3ee;--panel:#fcfaf7;--panel2:#eee9e2;--line:#e0d9cf;--txt:#2b2523;--mut:#7d736c;--acc:#ff6347;--acc2:#9c5dc3;--grad:linear-gradient(135deg,#ff6347 50%,#9c5dc3 100%);--acc-soft:#ffe4de;--danger:#d93a2b}
+:root{--shadow:rgba(156,93,195,.25);--bg:#f6f3ee;--panel:#fcfaf7;--panel2:#eee9e2;--line:#e0d9cf;--txt:#2b2523;--mut:#7d736c;--acc:#ff6347;--acc2:#9c5dc3;--grad:linear-gradient(135deg,#ff6347 50%,#9c5dc3 100%);--acc-soft:#ffe4de;--danger:#d93a2b;--fg:#fff}
 *{box-sizing:border-box}
 body{margin:0;display:flex;height:100vh;background:var(--bg);color:var(--txt);font:14px/1.4 Roboto,"Segoe UI",Arial,sans-serif}
 button{font:inherit;color:inherit;cursor:pointer}
 input,select{font:inherit;color:inherit}
 .hidden{display:none!important}
 .muted{color:var(--mut)}
-.primary{background:var(--grad);color:#fff;border:0;border-radius:18px;padding:8px 16px;font-weight:600}
+.primary{background:var(--grad);color:var(--fg);border:0;border-radius:18px;padding:8px 16px;font-weight:600}
 .secondary{background:var(--panel2);border:1px solid var(--line);border-radius:18px;padding:8px 16px}
 .danger{background:transparent;border:1px solid var(--danger);color:var(--danger);border-radius:18px;padding:8px 16px}
 .wide{width:100%}
@@ -23,7 +23,6 @@ input[type=text]:focus,input[type=search]:focus,input[type=url]:focus{border-col
 .g-item.on{background:var(--acc-soft);font-weight:600}
 .g-item .n{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .g-item .c{font-size:12px;color:var(--mut)}
-.g-item.drag-over{box-shadow:inset 0 2px 0 var(--acc)}
 .side-nav{display:flex;flex-direction:column;gap:2px;border-top:1px solid var(--line);padding-top:10px}
 .side-nav button{background:none;border:0;text-align:left;padding:9px 10px;border-radius:10px}
 .side-nav button:hover,.side-nav button.on{background:var(--panel2)}
@@ -77,7 +76,7 @@ h3{margin:26px 0 10px;font-size:16px}
 .picker-foot{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-top:1px solid var(--line)}
 .cat-tabs{display:flex;gap:4px;flex-wrap:wrap;margin:10px 0}
 .cat-tabs button{background:var(--panel2);border:0;border-radius:14px;padding:5px 11px;font-size:13px}
-.cat-tabs button.on{background:var(--grad);color:#fff}
+.cat-tabs button.on{background:var(--grad);color:var(--fg)}
 .cat-title{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.05em;margin:14px 0 6px}
 .igrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(42px,1fr));gap:4px}
 .igrid.svg{grid-template-columns:repeat(auto-fill,minmax(64px,1fr))}
@@ -102,13 +101,16 @@ h3{margin:26px 0 10px;font-size:16px}
 .theme-seg{display:inline-flex;border:1px solid var(--line);border-radius:18px;overflow:hidden;background:var(--panel)}
 .theme-seg button{border:0;background:none;padding:8px 16px}
 .theme-seg button+button{border-left:1px solid var(--line)}
-.theme-seg button.on{background:var(--grad);color:#fff}
+.theme-seg button.on{background:var(--grad);color:var(--fg)}
 .color-pick{display:flex;align-items:center;gap:10px}
 .color-pick input[type=color]{width:46px;height:34px;border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:2px;cursor:pointer}
 .color-pick code{font-size:13px;color:var(--mut)}
-.grad-preview{height:44px;border-radius:12px;background:var(--grad);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;letter-spacing:.02em;margin:14px 0 4px;box-shadow:0 4px 14px var(--shadow)}
+.grad-preview{height:44px;border-radius:12px;background:var(--grad);display:flex;align-items:center;justify-content:center;color:var(--fg);font-weight:700;letter-spacing:.02em;margin:14px 0 4px;box-shadow:0 4px 14px var(--shadow)}
 .set-row{display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin:10px 0}
 .set-row>label.lbl{min-width:90px;color:var(--mut)}
+/* Ejemplo en vivo del numerito de «vídeos nuevos», junto al selector Colorido/Discreto */
+.set-badge-demo{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--grad);color:var(--fg);font:700 11px/20px Roboto,Arial,sans-serif;box-sizing:border-box}
+.set-badge-demo.discrete{background:none;color:var(--mut);font:400 13px/20px Roboto,Arial,sans-serif;padding:0;min-width:auto;height:auto}
 
 /* Canales clicables */
 .ch-link{display:flex;align-items:center;gap:10px;flex:1;min-width:0;color:inherit;text-decoration:none;border-radius:8px}
@@ -140,7 +142,7 @@ h3{margin:40px 0 16px}
 .tv-chips{display:flex;flex-wrap:wrap;gap:10px}
 .tv-chip{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);font-weight:500}
 .tv-chip:hover{border-color:var(--acc)}
-.tv-chip.on{background:var(--grad);color:#fff;border-color:transparent}
+.tv-chip.on{background:var(--grad);color:var(--fg);border-color:transparent}
 .tv-details{margin-top:18px}
 .tv-details summary{cursor:pointer;color:var(--acc);font-weight:500;margin-bottom:12px}
 .tv-clist{max-height:280px;overflow:auto;margin-top:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 14px}
@@ -167,7 +169,7 @@ h3{margin:40px 0 16px}
 .tv-preset-load b{font-size:15px}
 .tv-preset-load small{font-size:12px;color:var(--mut);max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tv-preset .tv-preset-load:hover{background:var(--acc-soft)}
-.tv-preset .tv-preset-play{padding:0 16px;background:var(--grad);color:#fff;font-size:14px}
+.tv-preset .tv-preset-play{padding:0 16px;background:var(--grad);color:var(--fg);font-size:14px}
 .tv-preset .tv-preset-x{padding:0 12px;color:var(--mut);font-size:12px;white-space:nowrap}
 .tv-preset .tv-preset-x:hover{color:#d93a2b}
 .tv-name{flex:1;max-width:340px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
@@ -179,7 +181,7 @@ h3{margin:40px 0 16px}
 
 /* Iconos de Modo TV y Descubrir (como en YouTube) */
 .mode-title{display:flex;align-items:center;gap:14px}
-.mode-ico{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;border-radius:11px;background:var(--grad);flex:0 0 auto}
+.mode-ico{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;border-radius:11px;background:var(--grad);color:var(--fg);flex:0 0 auto}
 .mode-ico.small{width:22px;height:22px;border-radius:6px;vertical-align:middle;margin-right:6px}
 .side-nav button{display:flex;align-items:center}
 /* Descubrir */
@@ -230,7 +232,7 @@ h3{margin:40px 0 16px}
 .cal-day:disabled{opacity:.55}
 .cal-day.has{cursor:pointer;background:color-mix(in srgb,var(--acc) calc(var(--i) * 38% + 8%),var(--panel2));border-color:color-mix(in srgb,var(--acc) calc(var(--i) * 50% + 15%),var(--line))}
 .cal-day.has:hover{outline:2px solid var(--acc);outline-offset:-1px}
-.cal-day.sel{background:var(--grad);color:#fff;border-color:transparent}
+.cal-day.sel{background:var(--grad);color:var(--fg);border-color:transparent}
 .cal-num{font-weight:500;font-size:14px}
 .cal-day.today .cal-num{background:var(--txt);color:var(--panel);border-radius:50%;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;font-weight:600}
 .cal-count{position:absolute;top:8px;right:10px;font-weight:700;font-size:13px;color:var(--acc)}
@@ -308,6 +310,15 @@ h3{margin:40px 0 16px}
 .set-check input{width:18px;height:18px;margin-top:2px;accent-color:var(--acc);flex:0 0 18px}
 .set-check span{display:flex;flex-direction:column;gap:4px}
 .set-check small{color:var(--mut);font-size:13px;line-height:1.5}
+
+/* Ajustes: altura del panel de YTBox en la barra lateral (radios + input de nº de grupos) */
+.set-height{display:flex;flex-direction:column;gap:6px;padding:10px 0 2px;border-top:1px solid var(--line);margin-top:4px}
+.set-height>b{font-size:14px}
+.set-height>small{color:var(--mut);font-size:13px;line-height:1.5;margin-bottom:4px}
+.set-radio{display:flex;align-items:center;gap:8px;cursor:pointer;padding:3px 0}
+.set-radio input[type=radio]{width:16px;height:16px;accent-color:var(--acc);flex:0 0 16px}
+.set-radio .rows-input{width:60px;margin:0 2px;padding:4px 8px;border-radius:8px}
+.set-radio .rows-input:disabled{opacity:.5}
 
 /* Ajustes: botón de donación */
 .kofi-btn{display:inline-flex;align-items:center;gap:8px;text-decoration:none;padding:9px 18px}
