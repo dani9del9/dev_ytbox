@@ -87,7 +87,8 @@ const YTBOX_HELP = [
         'Cada tarjeta lleva **chips con el grupo** al que pertenece; púlsalos para abrir ese grupo.',
         'La fila de canales muestra solo los que tienen algo nuevo.',
         '**Entrar aquí no cambia las marcas de los grupos**: siguen con sus «Nuevo» y sus números.',
-        'El botón **«Marcar todos como vistos en los grupos»**, debajo de la botonera y encima de los vídeos, sí quita la etiqueta Nuevo de todo, en todos tus grupos. Sale en gris cuando no hay vídeos nuevos.'],
+        'El botón **«Marcar todos como vistos en los grupos»**, debajo de la botonera y encima de los vídeos, sí quita la etiqueta Nuevo de todo, en todos tus grupos. Sale en gris cuando no hay vídeos nuevos.',
+        'El icono 👥 de la barra de herramientas (junto al de Calendario) **separa los vídeos por grupo**: aparece una cabecera por cada grupo con vídeos nuevos (con su icono, su nombre, cuántos tiene y un botón **«Marcar como vistos»** que solo afecta a ESE grupo), y debajo, solo sus vídeos. Un canal que esté en varios grupos puede salir repetido bajo cada uno. Vuelve a pulsar el icono para quitarlo y ver todos los vídeos seguidos, como antes.'],
     ],
   },
   {

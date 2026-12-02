@@ -1040,7 +1040,17 @@
     // Botón «Descubrir» en la barra de herramientas: abre el modal de Descubrir con ESTE
     // grupo ya seleccionado (no tiene sentido en el grupo virtual «Nuevos vídeos»).
     const discoverBtn = virt ? null : h('button', { class: 'pg-ovb', title: T('Buscar canales parecidos a los de este grupo'), onclick: () => openDiscover(g.id) }, PG.svgEl('brujula', 18, 'currentColor'), T('Descubrir'));
-    const toolbar = h('div', { class: 'pg-toolbar' }, sortSel, periodSel, typeSeg, watchSeg, h('div', { class: 'pg-ov-spacer' }), discoverBtn, calBtn2, viewSeg);
+    // Botón «Separar por grupo» (solo en el grupo virtual «Nuevos vídeos»): añade una cabecera
+    // por cada grupo de YTBox que tenga vídeos nuevos, con sus vídeos debajo y un botón para
+    // marcarlos como vistos sin salir de la página (ver bloque «grouped» dentro de render()).
+    let groupByGroups = virt && !!state.settings.newVideosGroupByGroups;
+    const groupToggleBtn = virt ? h('button', { class: 'pg-ovb' + (groupByGroups ? ' on' : ''), title: T('Separar los vídeos por grupo de YTBox'), 'aria-label': T('Separar por grupo'), 'aria-pressed': String(groupByGroups) }, PG.svgEl('grupo', 18, 'currentColor')) : null;
+    if (groupToggleBtn) groupToggleBtn.onclick = () => {
+      groupByGroups = !groupByGroups;
+      groupToggleBtn.classList.toggle('on', groupByGroups); groupToggleBtn.setAttribute('aria-pressed', String(groupByGroups));
+      saveSetting('newVideosGroupByGroups', groupByGroups); render();
+    };
+    const toolbar = h('div', { class: 'pg-toolbar' }, sortSel, periodSel, typeSeg, watchSeg, h('div', { class: 'pg-ov-spacer' }), discoverBtn, calBtn2, groupToggleBtn, viewSeg);
     const markAllBtn = virt ? h('button', { class: 'pg-markall', title: T('Quita la etiqueta «Nuevo» de todos los vídeos en todos tus grupos'), onclick: async () => { await markAllSeen(); openGroup(NEW_ID); } }, T('✓ Marcar todos como vistos en los grupos')) : null;
     const head = h('div', { class: 'pg-ov-head' },
       PG.iconEl(g, 40), h('h2', {}, g.name), newCount, status,
@@ -1320,9 +1330,32 @@
       } catch (err) { toast(err.message, true); }
       busy(false); updatePlay();
     };
+    const cardOf = v => card(v, isNew(v), mode === 'seleccionar' ? { index: selected.indexOf(v.vid), toggle: toggleSelect } : null, menuCtx);
     const render = () => {
       const vids = visible();
-      grid.replaceChildren(...vids.map(v => card(v, isNew(v), mode === 'seleccionar' ? { index: selected.indexOf(v.vid), toggle: toggleSelect } : null, menuCtx)));
+      if (virt && groupByGroups) {
+        // Una cabecera por cada grupo de YTBox con vídeos nuevos (mismo orden que la barra
+        // lateral), con sus vídeos debajo y un botón para marcarlos como vistos sin salir de
+        // aquí. Un canal en varios grupos puede hacer que su vídeo salga bajo más de una
+        // cabecera (igual que ya pasa con los chips de grupo de cada tarjeta).
+        const nodes = [];
+        for (const gr of sortedGroups()) {
+          if (gr.muted) continue;
+          const inGroup = vids.filter(v => (groupsByChannel.get(v.channelId) || []).includes(gr.id));
+          if (!inGroup.length) continue;
+          nodes.push(h('div', { class: 'pg-group-head' },
+            PG.iconEl(gr, 24), h('b', { class: 'pg-group-name' }, gr.name),
+            h('span', { class: 'pg-group-count' }, TN(inGroup.length, '{0} vídeo', '{0} vídeos')),
+            h('div', { class: 'pg-ov-spacer' }),
+            h('button', { class: 'pg-group-seen', title: T('Quita la etiqueta «Nuevo» de los vídeos de este grupo'),
+              onclick: async () => { await markGroupSeen(gr); openGroup(NEW_ID); } },
+              PG.svgEl('check', 14, 'currentColor'), T('Marcar como vistos'))));
+          nodes.push(...inGroup.map(cardOf));
+        }
+        grid.replaceChildren(...nodes);
+      } else {
+        grid.replaceChildren(...vids.map(cardOf));
+      }
       updatePlay();
       if (!vids.length) {
         if (done === chans.length) grid.append(h('div', { class: 'pg-empty' }, filters.onlyNew ? T('No hay vídeos nuevos desde tu última visita.') : T('No hay vídeos con estos filtros.')));
