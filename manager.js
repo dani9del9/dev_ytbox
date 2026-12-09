@@ -487,31 +487,26 @@ function renderSettings(main) {
   langSel.onchange = async () => { state.settings.lang = langSel.value; T.setLang(langSel.value); await persist(['settings']); translateStatic(); renderSide(); render(); };
   main.append(h('div', { class: 'card', id: 'set-lang' }, h('h3', { style: 'margin-top:0' }, T('🌐 Idioma')),
     h('div', { class: 'row' }, h('span', {}, T('Idioma de YTBox (en el gestor y dentro de YouTube):')), langSel)));
-  const file = h('input', { type: 'file', accept: '.json,application/json', class: 'hidden' });
-  const msg = h('div', { class: 'msg', id: 'backup-msg' });
-  file.onchange = async () => {
-    try {
-      const data = JSON.parse(await file.files[0].text());
-      if (isPocketTube(data)) { file.value = ''; return importPocketTube(data); }
-      if (!Array.isArray(data.groups)) throw new Error(T('Archivo no válido'));
-      const merge = confirm(T('Aceptar = COMBINAR con lo que ya tienes.\nCancelar = REEMPLAZAR todo.'));
-      const presetsIn = Array.isArray(data.tvPresets) ? data.tvPresets : (data.settings && Array.isArray(data.settings.tvPresets) ? data.settings.tvPresets : []);
-      if (merge) {
-        Object.assign(state.channels, data.channels || {});
-        for (const g of data.groups) { const ex = state.groups.find(x => x.id === g.id); if (ex) ex.channels = [...new Set([...ex.channels, ...g.channels])]; else state.groups.push(g); }
-        // Presets del Modo TV: se añaden; si ya hay uno con el mismo nombre, se actualiza
-        for (const p of presetsIn) if (p && p.name && p.cfg) YTBoxTV.savePreset(state, p.name, p.cfg);
-        // Ajustes (idioma, tema, colores, opciones…): se aplican los del archivo
-        if (data.settings) { const { tvPresets, sync, ...rest } = data.settings; Object.assign(state.settings, rest); }
-      } else {
-        state.groups = data.groups; state.channels = data.channels || {};
-        if (data.settings) state.settings = Object.assign({}, state.settings, data.settings, { sync: state.settings.sync });
-        state.settings.tvPresets = presetsIn.filter(p => p && p.name && p.cfg);
-      }
-      await persist(['groups', 'channels', 'settings']); T.setLang(state.settings.lang); applyTheme(); translateStatic(); renderSide(); render();
-      const m2 = $('#backup-msg'); if (m2) { m2.className = 'msg'; m2.textContent = T('✔ Importado'); }
-    } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; }
-  };
+  // Botón «⬇ Exportar JSON» de la copia de seguridad propia de YTBox (sin cambios).
+  async function importYTBoxBackup(data) {
+    if (!Array.isArray(data.groups)) throw new Error(T('Archivo no válido'));
+    const merge = confirm(T('Aceptar = COMBINAR con lo que ya tienes.\nCancelar = REEMPLAZAR todo.'));
+    const presetsIn = Array.isArray(data.tvPresets) ? data.tvPresets : (data.settings && Array.isArray(data.settings.tvPresets) ? data.settings.tvPresets : []);
+    if (merge) {
+      Object.assign(state.channels, data.channels || {});
+      for (const g of data.groups) { const ex = state.groups.find(x => x.id === g.id); if (ex) ex.channels = [...new Set([...ex.channels, ...g.channels])]; else state.groups.push(g); }
+      // Presets del Modo TV: se añaden; si ya hay uno con el mismo nombre, se actualiza
+      for (const p of presetsIn) if (p && p.name && p.cfg) YTBoxTV.savePreset(state, p.name, p.cfg);
+      // Ajustes (idioma, tema, colores, opciones…): se aplican los del archivo
+      if (data.settings) { const { tvPresets, sync, ...rest } = data.settings; Object.assign(state.settings, rest); }
+    } else {
+      state.groups = data.groups; state.channels = data.channels || {};
+      if (data.settings) state.settings = Object.assign({}, state.settings, data.settings, { sync: state.settings.sync });
+      state.settings.tvPresets = presetsIn.filter(p => p && p.name && p.cfg);
+    }
+    await persist(['groups', 'channels', 'settings']); T.setLang(state.settings.lang); applyTheme(); translateStatic(); renderSide(); render();
+    impMsg.className = 'msg'; impMsg.textContent = T('✔ Importado');
+  }
   const syncCb = h('input', { type: 'checkbox' }); syncCb.checked = !!state.settings.sync;
   const syncMsg = h('div', { class: 'msg' });
   const showSync = async () => {
@@ -522,16 +517,38 @@ function renderSettings(main) {
   };
   syncCb.onchange = async () => { state.settings.sync = syncCb.checked; await persist(['settings']); setTimeout(showSync, 1500); };
   showSync();
-  // Importar desde PocketTube
-  const ptFile = h('input', { type: 'file', accept: '.json,.txt,application/json,text/plain', class: 'hidden' });
-  const ptMsg = h('div', { class: 'msg' });
-  ptFile.onchange = async () => {
+  // Importar desde… (YTBox u otro servicio): un SELECT con los servicios que permiten exportar/importar
+  // como JSON, más un botón «Importar». Añadir un nuevo servicio es añadir una entrada a esta lista
+  // (id, nombre, tipos de archivo aceptados, texto de ayuda, cómo reconocer su formato y cómo importarlo).
+  const IMPORT_SOURCES = [
+    { id: 'ytbox', label: 'YTBox', accept: '.json,application/json',
+      help: T('Elige una copia de seguridad exportada desde YTBox (de otro ordenador o navegador, o la tuya propia). Podrás elegir si se combina con lo que ya tienes o lo sustituye.'),
+      detect: d => d && typeof d === 'object' && Array.isArray(d.groups),
+      run: importYTBoxBackup },
+    { id: 'pockettube', label: 'PocketTube', accept: '.json,.txt,application/json,text/plain',
+      help: T('Trae tus grupos y canales de PocketTube. En PocketTube abre sus ajustes y exporta la copia de seguridad (un archivo .json o .txt); luego elígelo aquí. Los grupos con el mismo nombre se combinan.'),
+      detect: isPocketTube,
+      run: importPocketTube },
+  ];
+  const srcSel = h('select', { class: 'tv-select' }, ...IMPORT_SOURCES.map(s => h('option', { value: s.id }, s.label)));
+  const srcHelp = h('p', {}, IMPORT_SOURCES[0].help);
+  const impFile = h('input', { type: 'file', accept: IMPORT_SOURCES[0].accept, class: 'hidden' });
+  const impMsg = h('div', { class: 'msg' });
+  srcSel.onchange = () => {
+    const s = IMPORT_SOURCES.find(x => x.id === srcSel.value);
+    srcHelp.textContent = s.help; impFile.accept = s.accept;
+  };
+  impFile.onchange = async () => {
     try {
-      const data = JSON.parse(await ptFile.files[0].text());
-      ptFile.value = '';
-      if (!isPocketTube(data)) throw new Error(T('Este archivo no parece una copia de seguridad de PocketTube'));
-      await importPocketTube(data);
-    } catch (e) { ptMsg.className = 'msg err'; ptMsg.textContent = e.message; }
+      const data = JSON.parse(await impFile.files[0].text());
+      impFile.value = '';
+      const chosen = IMPORT_SOURCES.find(s => s.id === srcSel.value);
+      // Si el archivo no encaja con el servicio elegido en el SELECT pero sí con otro conocido
+      // (p. ej. el usuario se olvidó de cambiarlo), se usa ese automáticamente.
+      const actual = chosen.detect(data) ? chosen : (IMPORT_SOURCES.find(s => s.id !== chosen.id && s.detect(data)) || chosen);
+      if (!actual.detect(data)) throw new Error(T('Este archivo no parece una copia de seguridad de {0}', actual.label));
+      await actual.run(data);
+    } catch (e) { impMsg.className = 'msg err'; impMsg.textContent = e.message; }
   };
   main.append(
     h('div', { class: 'card' }, h('h3', { style: 'margin-top:0' }, T('Sincronizar entre navegadores')),
@@ -549,11 +566,10 @@ function renderSettings(main) {
         h('button', { class: 'primary', onclick: () => {
           const blob = new Blob([JSON.stringify({ app: 'YTBox', version: 3, exportedAt: new Date().toISOString(), groups: state.groups, channels: state.channels, tvPresets: YTBoxTV.presets(state), settings: Object.assign({}, state.settings, { tvPresets: undefined, sync: undefined }) }, null, 2)], { type: 'application/json' });
           const a = h('a', { href: URL.createObjectURL(blob), download: `ytbox-${new Date().toISOString().slice(0, 10)}.json` }); a.click();
-        } }, T('⬇ Exportar JSON')),
-        h('button', { class: 'secondary', onclick: () => file.click() }, T('⬆ Importar JSON')), file), msg),
-    h('div', { class: 'card' }, h('h3', { style: 'margin-top:0' }, T('📥 Importar desde PocketTube')),
-      h('p', {}, T('Trae tus grupos y canales de PocketTube. En PocketTube abre sus ajustes y exporta la copia de seguridad (un archivo .json o .txt); luego elígelo aquí. Los grupos con el mismo nombre se combinan.')),
-      h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => ptFile.click() }, T('Elegir archivo de PocketTube…')), ptFile), ptMsg),
+        } }, T('⬇ Exportar JSON'))),
+      h('h3', {}, T('📥 Importar desde')),
+      srcHelp,
+      h('div', { class: 'row' }, srcSel, h('button', { class: 'primary', onclick: () => impFile.click() }, T('Importar')), impFile), impMsg),
     h('div', { class: 'card' }, h('h3', { style: 'margin-top:0' }, T('Importar suscripciones de YouTube')),
       h('p', {}, T('Abre la página de tus suscripciones y pulsa el botón azul «Importar todas mis suscripciones» que aparece abajo.')),
       h('button', { class: 'secondary', onclick: () => window.open('https://www.youtube.com/feed/channels', '_blank') }, T('Abrir youtube.com/feed/channels'))),
